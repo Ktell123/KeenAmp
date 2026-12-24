@@ -55,6 +55,8 @@ class MuslyAudioHandler extends BaseAudioHandler with SeekHandler {
   /// Runs once playback has been stopped for [idleRelease], just before the
   /// wake lock is released.
   Future<void> Function()? onIdleTimeout;
+  VoidCallback? onWindowsStreamError;
+  ValueChanged<PlaybackEvent>? onWindowsEvent;
 
   @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
@@ -166,6 +168,13 @@ class MuslyAudioHandler extends BaseAudioHandler with SeekHandler {
     _localStateSub = _player.playbackEventStream.listen((event) {
       if (_remotePlayback) return;
       playbackState.add(_buildPlaybackState(event));
+      onWindowsEvent?.call(event);
+    }, onError: (Object error, StackTrace stack) {
+      if (onWindowsStreamError != null && !_remotePlayback) {
+        onWindowsStreamError!();
+      } else {
+        Zone.current.handleUncaughtError(error, stack);
+      }
     });
 
     if (!kIsWeb && Platform.isAndroid) {

@@ -122,6 +122,14 @@ class _MainScreenState extends State<MainScreen> {
       playerProvider.setLibraryProvider(libraryProvider);
       playerProvider.setRecommendationService(recommendationService);
 
+      playerProvider.onPlaybackFailure = () {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(
+            content: Text('Playback failed. Check the file or server and press Play to retry.'),
+          ));
+      };
       playerProvider.onAudioFocusDenied = () {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(

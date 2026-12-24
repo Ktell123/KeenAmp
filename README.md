@@ -1,3 +1,25 @@
+# KeenAmp for Windows
+
+KeenAmp is a Windows-focused fork of [Musly](https://github.com/dddevid/Musly) by dddevid and contributors. The original project and licence are retained below. This is a development build. The upstream download links below install Musly.
+
+The Windows player loads the selected track first and keeps the rest of the queue in the app. Gapless playback is off by default. This may introduce a short pause between tracks. Enable it under Settings → Playback to use the original playlist loader. If a stream fails, the selection stays in place so you can press Play to retry.
+
+## Build and check
+
+Use Flutter 3.47.7, Visual Studio with Desktop development with C++ and a Windows environment that supports plugin symlinks.
+
+```powershell
+flutter pub get
+flutter test test/providers
+flutter build windows --release
+```
+
+Keep the entire `build/windows/x64/runner/Release` folder together and launch `KeenAmp.exe`. The Windows product name and user model ID are separate from Musly. Some in-app labels still use the upstream name.
+
+For a listening check, select a track midway through a long queue, switch tracks rapidly, then let one finish. Check shuffle and repeat separately. If a track fails, check that Play retries the same selection. Automated tests use a simulated audio backend and do not measure real network or decoder latency.
+
+---
+
 # Musly
 
 A free, cross-platform music player and streaming client for self-hosted libraries, web streams, and local audio files.

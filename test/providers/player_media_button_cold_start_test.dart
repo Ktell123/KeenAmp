@@ -173,6 +173,53 @@ void main() {
         reason: 'did not play the restored track once the server was known');
   });
 
+  test('Windows loads only the selection and ignores a zero-length end',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    coldStart();
+    await settle();
+    await subsonic.configure(ServerConfig(
+      serverUrl: 'http://music.test',
+      username: 'user',
+      password: 'pass',
+    ));
+    final songs = List.generate(24000, (i) => streamedSong('track-$i'));
+    await player.playSong(songs[12000], playlist: songs, startIndex: 12000);
+    await settle();
+    expect(platform.player.loads.single, isA<UriAudioSourceMessage>());
+    expect(player.isLoading, isFalse);
+    expect(player.currentIndex, 12000);
+    platform.player.complete(duration: Duration.zero);
+    await settle();
+    expect(player.currentIndex, 12000);
+    platform.player.complete(duration: const Duration(minutes: 2));
+    await settle();
+    expect(player.currentIndex, 12001);
+    expect(player.queue.length, 24000);
+  }, skip: !Platform.isWindows);
+
+  test('Windows load failure keeps the selected track available for retry',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    platform.failLoads = true;
+    coldStart();
+    await settle();
+    var errors = 0;
+    player.onPlaybackFailure = () => errors++;
+    final songs = [localSong('a'), localSong('b')];
+    await player.playSong(songs.first, playlist: songs);
+    await settle();
+    expect(errors, 1);
+    expect(player.currentSong?.id, 'a');
+    expect(player.isPlaying, isFalse);
+    platform.failLoads = false;
+    platform.player.failLoads = false;
+    unawaited(player.play());
+    await settle();
+    expect(player.currentSong?.id, 'a');
+    expect(playingALoadedTrack(), isTrue);
+  }, skip: !Platform.isWindows);
+
   /// Every URI the app handed the player, flattening gapless playlists.
   List<String> loadedUris() {
     final uris = <String>[];

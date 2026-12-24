@@ -89,14 +89,20 @@ class FakeAudioPlayerPlatform extends AudioPlayerPlatform {
   @override
   Stream<PlayerDataMessage> get playerDataMessageStream => _data.stream;
 
-  void _emit() {
+  void complete({required Duration duration}) {
+    _state = ProcessingStateMessage.completed;
+    _position = duration;
+    _emit(duration: duration);
+  }
+
+  void _emit({Duration duration = const Duration(minutes: 2)}) {
     _events.add(
       PlaybackEventMessage(
         processingState: _state,
         updateTime: DateTime.now(),
         updatePosition: _position,
         bufferedPosition: _position,
-        duration: const Duration(minutes: 2),
+        duration: duration,
         icyMetadata: null,
         currentIndex: _index,
         androidAudioSessionId: null,

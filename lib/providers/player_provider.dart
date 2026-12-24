@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../models/models.dart';
+import 'windows_playback.dart';
 import '../services/subsonic_service.dart';
 import '../services/offline_service.dart';
 import '../services/windows_system_service.dart';
@@ -63,7 +64,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   bool _isPlaying = false;
   bool _isLoading = false;
   bool _shuffleEnabled = false;
-  bool _gaplessEnabled = Platform.operatingSystem != 'tizen' && Platform.environment['TIZEN_API_VERSION'] == null;
+  bool _gaplessEnabled = !Platform.isWindows && Platform.operatingSystem != 'tizen' && Platform.environment['TIZEN_API_VERSION'] == null;
   final List<String> _shuffleHistory = [];
   RepeatMode _repeatMode = RepeatMode.off;
   Duration _position = Duration.zero;
@@ -122,6 +123,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
 
   SharedPreferences? _prefs;
   Timer? _persistDebounceTimer;
+  List<Song>? _savedQueue;
   static const String _keyQueue = 'persistent_queue';
   static const String _keyQueueIndex = 'persistent_queue_index';
   static const String _keyQueueSongId = 'persistent_queue_song_id';
@@ -252,6 +254,27 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
     _audioHandler.onTogglePlayPause = _afterStartup(togglePlayPause);
     _audioHandler.onSetRemoteVolume = _onRemoteVolumeChange;
     _audioHandler.onIdleTimeout = _onIdleTimeout;
+    if (Platform.isWindows) {
+      // playerStateStream collapses successive completed events even when
+      // their duration changes. Inspect the underlying native events instead.
+      _audioHandler.onWindowsEvent = (event) {
+        if (_isRenderingRemotely || _isPlayingRadio || _currentSong == null) {
+          return;
+        }
+        if (event.processingState == ProcessingState.ready) {
+          _windowsPlayback.ready();
+        } else if (event.processingState == ProcessingState.completed &&
+            _windowsPlayback.acceptEnd(event.duration, event.updatePosition)) {
+          _onSongComplete().catchError(
+              (e) => debugPrint('[Player] Windows completion error: $e'));
+        }
+      };
+      _audioHandler.onWindowsStreamError = () {
+        if (!_isRenderingRemotely && !_isPlayingRadio && _currentSong != null) {
+          _windowsFailure(_windowsPlayback.request);
+        }
+      };
+    }
     _audioHandler.onSetRepeatMode = (mode) {
       switch (mode) {
         case AudioServiceRepeatMode.none:
@@ -384,8 +407,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
     try {
       _prefs ??= await SharedPreferences.getInstance();
       if (_prefs == null) return;
-      final queueJson = _queue.map((s) => s.toJson()).toList();
-      await _prefs!.setString(_keyQueue, jsonEncode(queueJson));
+      // Songs are immutable. Keep a shallow snapshot to detect edits in place.
+      if (!Platform.isWindows || !listEquals(_savedQueue, _queue)) {
+        final snapshot = List<Song>.of(_queue);
+        final encoded = Platform.isWindows && snapshot.length >= 500
+            ? await compute(_encodeQueue, snapshot)
+            : _encodeQueue(snapshot);
+        if (Platform.isWindows && !listEquals(snapshot, _queue)) return;
+        if (await _prefs!.setString(_keyQueue, encoded) && Platform.isWindows) {
+          _savedQueue = snapshot;
+        }
+      }
       await _prefs!.setInt(_keyQueueIndex, _currentIndex);
       await _prefs!.setString(_keyQueueSongId, _currentSong?.id ?? '');
       await _prefs!.setInt(_keyQueuePosition, _position.inMilliseconds);
@@ -444,7 +476,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
     }
   }
 
+  static String _encodeQueue(List<Song> songs) => jsonEncode(songs);
+
   void _clearPersistedQueue() {
+    _savedQueue = null;
     _persistDebounceTimer?.cancel();
     try {
       SharedPreferences.getInstance().then((p) {
@@ -1092,7 +1127,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       notifyListeners();
     });
 
-    _storageService.getGaplessPlayback().then((saved) {
+    final gapless = Platform.isWindows
+        ? SharedPreferences.getInstance().then(
+            (prefs) => prefs.getBool(_windowsGaplessKey) ?? false)
+        : _storageService.getGaplessPlayback();
+    gapless.then((saved) {
       _gaplessEnabled = saved;
       notifyListeners();
     });
@@ -1133,7 +1172,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
           }
         }
 
-        if (state.processingState == ProcessingState.completed) {
+        if ((!Platform.isWindows || _isPlayingRadio) &&
+            state.processingState == ProcessingState.completed) {
           debugPrint(
               '[Player] âœ“ Song completed: "${_currentSong?.title ?? 'unknown'}"');
           _onSongComplete().catchError(
@@ -1311,6 +1351,39 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   bool get audioFocusDenied => _audioFocusDenied;
 
   VoidCallback? onAudioFocusDenied;
+  VoidCallback? onPlaybackFailure;
+  final _windowsPlayback = WindowsPlayback();
+
+  void _windowsFailure(int request) {
+    if (!_windowsPlayback.fail(request)) return;
+    _localSourceStale = true;
+    _isPlaying = false;
+    unawaited(_audioPlayer.pause().catchError((_) {}));
+    onPlaybackFailure?.call();
+    notifyListeners();
+  }
+
+  // just_audio's play future can remain pending until pause or completion.
+  // Do not keep the UI loading or defer the initial seek until that happens.
+  Future<void> _startWindowsTrack(Song song, int request, Duration? at) async {
+    _concatenatingSource = null;
+    _applyRepeatModeToAudioPlayer();
+    final source = await _buildAudioSourceForSong(song);
+    if (!_windowsPlayback.active(request)) return;
+    await _audioPlayer.setAudioSource(source, initialPosition: at);
+    if (!_windowsPlayback.active(request)) return;
+    await _applyReplayGain(song);
+    await _ensureAudioFocus(() async {
+      if (!_windowsPlayback.active(request) ||
+          _isManuallyPaused ||
+          _stopRequested) {
+        return;
+      }
+      unawaited(_audioPlayer
+          .play()
+          .catchError((Object _) => _windowsFailure(request)));
+    });
+  }
 
   Future<void> _ensureAudioFocus(Future<void> Function() onGranted) async {
     if (!kIsWeb) {
@@ -1534,6 +1607,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       return;
     }
 
+    final request = _windowsPlayback.begin();
+    if (Platform.isWindows) {
+      _isManuallyPaused = false;
+      _stopRequested = false;
+    }
     _isPlayingRadio = false;
     _currentRadioStation = null;
 
@@ -1562,9 +1640,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
     notifyListeners();
 
     try {
-      if (playlist != null) {
+      if (identical(playlist, _queue) && startIndex != null &&
+          _concatenatingSource == null) {
+        // Internal next/previous keeps queue order and shuffle history.
+        _currentIndex = startIndex;
+      } else if (playlist != null) {
         bool isSameQueue = _queue.length == playlist.length;
-        if (isSameQueue) {
+        if (isSameQueue && _concatenatingSource != null) {
           for (int i = 0; i < _queue.length; i++) {
             if (_queue[i].id != playlist[i].id) {
               isSameQueue = false;
@@ -1617,6 +1699,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       _refreshArtworkUrl().catchError((_) {});
 
       Timer(const Duration(milliseconds: 1200), () {
+        if (!_windowsPlayback.active(request)) return;
         final next = _getNextSongToPreload();
         if (next != null && next.id != song.id) {
           _preloadSong(next).catchError((_) {});
@@ -1744,6 +1827,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
           _queueNextSongForUpnp(_queue[_currentIndex + 1]).catchError((_) {});
         }
         return;
+      } else if (Platform.isWindows && !_gaplessEnabled &&
+          !_subsonicService.isYoutube) {
+        _isCrossfadingOut = false;
+        _localSourceStale = false;
+        await _startWindowsTrack(song, request, initialPosition);
+        if (!_windowsPlayback.active(request)) return;
       } else {
         _isCrossfadingOut = false;
         _localSourceStale = false;
@@ -1870,13 +1959,19 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
 
       _updateAndroidAuto();
     } catch (e) {
+      if (Platform.isWindows && !_isRenderingRemotely) {
+        if (!_windowsPlayback.active(request)) return;
+        _windowsFailure(request);
+      }
       debugPrint('[Player] âœ— Error playing song "${song.title}": $e');
       _isPlaying = false;
       _position = Duration.zero;
       _updateAndroidAuto();
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (!Platform.isWindows || _windowsPlayback.current(request)) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1893,6 +1988,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       _currentSong = null;
       _queue = [];
       _currentIndex = -1;
+      _windowsPlayback.begin();
       _isPlayingRadio = true;
       _currentRadioStation = station;
       _position = Duration.zero;
@@ -1994,6 +2090,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
               _audioPlayer.processingState == ProcessingState.idle ||
               _audioPlayer.processingState == ProcessingState.completed)) {
         await _prepareCurrentSong();
+        if (Platform.isWindows && _localSourceStale) return;
       }
       // Nothing to play (empty queue) or the track failed to load. Calling
       // play() anyway leaves just_audio "playing" an empty player: the media
@@ -2074,6 +2171,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   Future<void> stop() async {
     // Like a pause, a stop wins over a local play() still loading the track.
     _stopRequested = true;
+    _windowsPlayback.cancel();
+    _isLoading = false;
     if (_castService.isConnected) {
       await _castService.stop();
     } else if (_upnpService.isConnected) {
@@ -2423,7 +2522,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
         _audioPlayer.setLoopMode(LoopMode.off);
         break;
       case RepeatMode.all:
-        _audioPlayer.setLoopMode(LoopMode.all);
+        _audioPlayer.setLoopMode(Platform.isWindows && _concatenatingSource == null
+            ? LoopMode.off : LoopMode.all);
         break;
       case RepeatMode.one:
         _audioPlayer.setLoopMode(LoopMode.one);
@@ -2450,9 +2550,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
     setRepeatMode(nextMode);
   }
 
+  static const _windowsGaplessKey = 'keenamp_windows_gapless';
+
   void toggleGaplessPlayback() {
     _gaplessEnabled = !_gaplessEnabled;
-    _storageService.saveGaplessPlayback(_gaplessEnabled);
+    if (Platform.isWindows) {
+      final enabled = _gaplessEnabled;
+      SharedPreferences.getInstance().then(
+          (prefs) => prefs.setBool(_windowsGaplessKey, enabled));
+    } else {
+      _storageService.saveGaplessPlayback(_gaplessEnabled);
+    }
     notifyListeners();
   }
 
@@ -2778,6 +2886,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       {required int initialIndex}) async {
     final children = await Future.wait(_queue.map(_buildAudioSourceForSong));
     _concatenatingSource = ConcatenatingAudioSource(children: children);
+    if (Platform.isWindows) _applyRepeatModeToAudioPlayer();
     await _audioPlayer.setAudioSource(
       _concatenatingSource!,
       initialIndex: initialIndex,
@@ -2804,6 +2913,19 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
           _localSourceStale = false;
           return;
         }
+      }
+      if (Platform.isWindows && !_gaplessEnabled && !_subsonicService.isYoutube) {
+        final request = _windowsPlayback.begin();
+        try {
+          _concatenatingSource = null;
+          final source = await _buildAudioSourceForSong(_currentSong!);
+          if (!_windowsPlayback.active(request)) return;
+          await _audioPlayer.setAudioSource(source, initialPosition: resumeAt);
+          if (_windowsPlayback.active(request)) _localSourceStale = false;
+        } catch (_) {
+          _windowsFailure(request);
+        }
+        return;
       }
       if (_gaplessEnabled && _queue.isNotEmpty) {
         await _buildAndSetConcatenatingSource(initialIndex: _currentIndex);
@@ -3128,6 +3250,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
 
   @override
   void dispose() {
+    _audioHandler.onWindowsEvent = null;
+    _audioHandler.onWindowsStreamError = null;
+    _windowsPlayback.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _sleepTimer?.cancel();
     _sleepTimerFadeTimer?.cancel();
