@@ -1,3 +1,4 @@
+import 'package:musly/services/keen_radio.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,10 @@ import 'package:musly/screens/main/keen_desk.dart';
 class _Player extends ChangeNotifier implements PlayerProvider {
   @override
   List<Song> queue = [];
+  @override
+  ChartStation? chartStation;
+  @override
+  bool get canTuneCharts => true;
   @override
   int get currentIndex => queue.isEmpty ? -1 : 0;
   @override
@@ -34,7 +39,9 @@ class _Player extends ChangeNotifier implements PlayerProvider {
   Future<void> playSong(Song song,
       {List<Song>? playlist,
       int? startIndex,
-      Duration? initialPosition}) async {
+      Duration? initialPosition,
+      ChartStation? station}) async {
+    chartStation = station;
     queue = playlist ?? [song];
     notifyListeners();
   }
@@ -116,6 +123,15 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
     await tester.pumpAndSettle();
     expect(player.queue.single.id, '1');
+    await tester.tap(find.text('Radio'));
+    await tester.pumpAndSettle();
+    expect(find.text('Peak #3'), findsOneWidget);
+    await tester.tap(find.text('New mix'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start radio'));
+    await tester.pumpAndSettle();
+    expect(player.chartStation?.name, 'UK + AU / All years');
+    expect(player.queue.map((s) => s.id).toSet(), {'7', '2'});
     await tester.tap(find.text('Top 10s'));
     await tester.pumpAndSettle();
     expect(find.text('2 of 10 matched in your library'), findsOneWidget);

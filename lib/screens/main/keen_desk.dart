@@ -1,3 +1,5 @@
+import 'keen_radio_dialog.dart';
+import '../../services/keen_radio.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../../services/keen_charts.dart';
@@ -94,6 +96,29 @@ class _Desk extends State<KeenDesk> {
     } catch (_) {/* The private archive is an optional local file. */} finally {
       if (mounted) setState(() => matching = false);
     }
+  }
+
+  Future<void> showRadio() async {
+    final archive = charts;
+    if (archive == null || archive.weeks.isEmpty) {
+      showCharts();
+      return;
+    }
+    if (!player.canTuneCharts) {
+      message('Switch to Windows playback before starting KeenAmp Radio.');
+      return;
+    }
+    final result = await showDialog<(ChartStation, List<Song>)>(
+        context: context,
+        builder: (_) => Theme(
+            data: ThemeData.dark(useMaterial3: true),
+            child:
+                RadioDialog(archive, player.chartStation, player.currentSong)));
+    if (!mounted || result == null || !player.canTuneCharts) return;
+    final (station, lineup) = result;
+    player.playSong(lineup.first,
+        playlist: lineup, startIndex: 0, station: station);
+    switchTo(Shelf.queue);
   }
 
   void showCharts() {
@@ -404,6 +429,8 @@ class _Desk extends State<KeenDesk> {
   Widget build(BuildContext context) {
     final status = context.select<PlayerProvider, (String?, int, int)>(
         (p) => (p.currentSong?.id, p.currentIndex, p.queue.length));
+    final station =
+        context.select<PlayerProvider, ChartStation?>((p) => p.chartStation);
     final compact = MediaQuery.sizeOf(context).width < 960;
     return Theme(
         data: ThemeData.dark(useMaterial3: true).copyWith(
@@ -475,17 +502,36 @@ class _Desk extends State<KeenDesk> {
                                                         color: _muted, size: 11)
                                                 ])))),
                                   const Spacer(),
-                                  ListTile(
-                                      dense: true,
-                                      leading: const Icon(Icons.live_tv,
-                                          size: 16, color: _blue),
-                                      horizontalTitleGap: 6,
-                                      minLeadingWidth: 18,
-                                      title: label('Top 10s',
-                                          color: _blue, bold: true),
-                                      trailing: const Icon(Icons.chevron_right,
-                                          size: 13),
-                                      onTap: showCharts),
+                                  for (final radio in [true, false])
+                                    InkWell(
+                                        onTap: radio ? showRadio : showCharts,
+                                        child: SizedBox(
+                                            height: 36,
+                                            child: Row(children: [
+                                              const SizedBox(width: 15),
+                                              Icon(
+                                                  radio
+                                                      ? Icons.radio
+                                                      : Icons.live_tv,
+                                                  size: 17,
+                                                  color: radio ? _mint : _blue),
+                                              const SizedBox(width: 9),
+                                              Expanded(
+                                                  child: label(
+                                                      radio
+                                                          ? 'Radio'
+                                                          : 'Top 10s',
+                                                      color:
+                                                          radio ? _mint : _blue,
+                                                      bold: true)),
+                                              if (radio && station != null)
+                                                const Icon(Icons.graphic_eq,
+                                                    size: 16, color: _mint)
+                                              else
+                                                const Icon(Icons.chevron_right,
+                                                    size: 15, color: _muted),
+                                              const SizedBox(width: 10)
+                                            ]))),
                                   Row(
                                       mainAxisAlignment:
                                           MainAxisAlignment.spaceEvenly,
@@ -531,7 +577,9 @@ class _Desk extends State<KeenDesk> {
                                     ? Align(
                                         alignment: Alignment.centerLeft,
                                         child: label(
-                                            'Play queue   /   ${number(length)} tracks',
+                                            station == null
+                                                ? 'Play queue   /   ${number(length)} tracks'
+                                                : 'Radio   /   ${station.name}   /   ${status.$2 + 1} of $length',
                                             size: 16,
                                             bold: true))
                                     : TextField(

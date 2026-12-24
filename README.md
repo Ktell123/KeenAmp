@@ -12,6 +12,14 @@ Press J or Ctrl+F to search, arrows to select, Enter to play, Q to enqueue, Spac
 
 **Top 10s** optionally reads a local file named `video20.json.gz` beside the executable. Supply a gzip-compressed UTF-8 JSON array of weeks in date order within each country. Each week contains a country code, ISO date, identifier and ten rows in ascending rank order. Each row contains rank, artist, title and an optional YouTube video ID (use an empty string for no ID). Chart data is separate from this repository. Countdown playback uses matching library tracks only. Clicking a video button opens the supplied YouTube link or sends an artist and title search to YouTube in the default browser.
 
+### KeenAmp Radio
+
+Open **Radio** beside Top 10s. Choose UK, AU or both and a single year, a decade or all years. Preview the order, duration and peak ranks, then choose **New mix** or **Start radio**. At least two matched tracks are required.
+
+Each weekly appearance contributes 11 minus the rank in points. Selection uses the square root of total points to favour chart success while giving every distinct library track one turn per rotation. The player spaces out artists where possible. At the end it replaces the queue with a fresh rotation and avoids repeating the last song. Only Navidrome audio is used.
+
+Start radio replaces the queue and turns off repeat and shuffle. Use Windows playback with casting and jukebox off. Pausing keeps the station. Stop, a new playlist, enabling repeat or shuffle, and exiting the app end automatic renewal.
+
 ## Build and check
 
 Use Flutter 3.47.7, Visual Studio with Desktop development with C++ and a Windows environment that supports plugin symlinks.

@@ -1,3 +1,4 @@
+import '../services/keen_radio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'dart:async';
@@ -88,6 +89,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
 
   RadioStation? _currentRadioStation;
   bool _isPlayingRadio = false;
+  ChartStation? _chartStation;
+  ChartStation? get chartStation => _chartStation;
+  bool get canTuneCharts => !_jukeboxService.enabled && !_isRenderingRemotely;
+
   bool _isRadioQueue = false;
   bool _isRefillingQueue = false;
 
@@ -548,6 +553,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       changed = true;
     }
     if (status.playlist.isNotEmpty && !identical(_queue, status.playlist)) {
+      _chartStation = null;
       _queue = List.from(status.playlist);
       changed = true;
     }
@@ -809,6 +815,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   bool get hasNext =>
       _queue.isNotEmpty &&
       (_currentIndex < _queue.length - 1 ||
+          _chartStation != null ||
           _repeatMode == RepeatMode.all ||
           (_shuffleEnabled && _queue.length > 1));
   bool get hasPrevious =>
@@ -1429,6 +1436,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       return;
     }
 
+    if (_chartStation != null) {
+      await skipNext();
+      return;
+    }
     if (_repeatMode == RepeatMode.one ||
         (_repeatMode == RepeatMode.all && _queue.length == 1)) {
       await seek(Duration.zero);
@@ -1461,6 +1472,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   }
 
   Future<void> _checkAndRefillAutoQueue() async {
+    if (_chartStation != null) return;
     if (_isRefillingQueue) return;
     final bool shouldRefillAutoDj = _autoDjService.isEnabled &&
         _autoDjService.shouldAddSongs(_currentIndex, _queue.length);
@@ -1519,6 +1531,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   }
 
   Future<void> playSongWithRadio(Song song) async {
+    _chartStation = null;
     _isRadioQueue = true;
     await playSong(song);
 
@@ -1566,6 +1579,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
         } catch (_) {}
       }
 
+      if (_chartStation != null) return;
       if (similar.isNotEmpty) {
         final existingIds = _queue.map((s) => s.id).toSet();
         final toAdd =
@@ -1603,7 +1617,18 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
     List<Song>? playlist,
     int? startIndex,
     Duration? initialPosition,
+    ChartStation? station,
   }) async {
+    if (station != null) {
+      if (!canTuneCharts || playlist == null || playlist.isEmpty) return;
+      _isRadioQueue = false;
+      if (_shuffleEnabled) toggleShuffle(forceValue: false);
+      if (_repeatMode != RepeatMode.off) setRepeatMode(RepeatMode.off);
+      _chartStation = station;
+      _concatenatingSource = null;
+    } else if (playlist != null && !identical(playlist, _queue)) {
+      _chartStation = null;
+    }
     if (_currentSong?.id == song.id && !_isPlayingRadio &&
         !(Platform.isWindows && playlist != null &&
             (!identical(playlist, _queue) || startIndex != _currentIndex))) {
@@ -1688,6 +1713,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
         if (_currentIndex == -1) _currentIndex = 0;
         _shuffleHistory.clear();
       } else if (_queue.isEmpty || !_queue.any((s) => s.id == song.id)) {
+        _chartStation = null;
         _queue = [song];
         _currentIndex = 0;
         _shuffleHistory.clear();
@@ -1836,7 +1862,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
           _queueNextSongForUpnp(_queue[_currentIndex + 1]).catchError((_) {});
         }
         return;
-      } else if (Platform.isWindows && !_gaplessEnabled &&
+      } else if (Platform.isWindows && (!_gaplessEnabled || _chartStation != null) &&
           !_subsonicService.isYoutube) {
         _isCrossfadingOut = false;
         _localSourceStale = false;
@@ -1995,6 +2021,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
 
     try {
       _currentSong = null;
+      _chartStation = null;
       _queue = [];
       _currentIndex = -1;
       _windowsPlayback.begin();
@@ -2179,6 +2206,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
 
   Future<void> stop() async {
     // Like a pause, a stop wins over a local play() still loading the track.
+    _chartStation = null;
     _stopRequested = true;
     _windowsPlayback.cancel();
     _isLoading = false;
@@ -2339,6 +2367,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       return;
     }
 
+    final station = _chartStation;
+    if (station != null && _currentIndex >= _queue.length - 1) {
+      final next = station.rotation(previous: _currentSong);
+      await playSong(next.first, playlist: next, startIndex: 0, station: station);
+      return;
+    }
+
     if (_autoDjService.shouldAddSongs(_currentIndex, _queue.length) ||
         (_isRadioQueue && _queue.length - _currentIndex <= 3)) {
       _checkAndRefillAutoQueue().catchError((_) {});
@@ -2414,7 +2449,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
         availableSongs: _libraryProvider?.cachedAllSongs,
       );
 
-      if (songsToAdd.isNotEmpty) {
+      if (_chartStation == null && songsToAdd.isNotEmpty) {
         _queue.addAll(songsToAdd);
         if (_concatenatingSource != null && !_isRenderingRemotely) {
           for (final song in songsToAdd) {
@@ -2499,6 +2534,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   }
 
   void toggleShuffle({bool? forceValue}) {
+    _chartStation = null;
     _shuffleEnabled = forceValue ?? !_shuffleEnabled;
     _shuffleHistory.clear();
     if (_shuffleEnabled && _queue.length > 1 && _currentSong != null) {
@@ -2541,6 +2577,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   }
 
   void setRepeatMode(RepeatMode mode) {
+    _chartStation = null;
     _repeatMode = mode;
     _applyRepeatModeToAudioPlayer();
     _storageService.saveRepeatMode(_repeatMode.index);
@@ -2630,6 +2667,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
         }
       }
       if (_queue.isEmpty) {
+        _chartStation = null;
         _currentIndex = -1;
         _currentSong = null;
         _audioPlayer.stop();
@@ -2678,6 +2716,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
   }
 
   void clearQueue() {
+    _chartStation = null;
     _queue.clear();
     _currentIndex = -1;
     _currentSong = null;
@@ -2715,6 +2754,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
       await _audioPlayer.stop();
     } catch (_) {}
 
+    _chartStation = null;
     _queue.clear();
     _currentIndex = -1;
     _currentSong = null;
@@ -2925,7 +2965,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
           return;
         }
       }
-      if (Platform.isWindows && !_gaplessEnabled && !_subsonicService.isYoutube) {
+      if (Platform.isWindows && (!_gaplessEnabled || _chartStation != null) && !_subsonicService.isYoutube) {
         final request = _windowsPlayback.begin();
         try {
           _concatenatingSource = null;
