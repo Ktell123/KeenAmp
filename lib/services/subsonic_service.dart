@@ -864,6 +864,22 @@ class SubsonicService {
     await _request('deletePlaylist', {'id': id});
   }
 
+  /// Navidrome supports browsing all tracks through empty search3 pages.
+  Future<List<Song>> browseTracks(int offset, {int size = 500}) async {
+    final response = await _request('search3', {
+      'query': '',
+      'artistCount': '0',
+      'albumCount': '0',
+      'songOffset': offset.toString(),
+      'songCount': size.toString(),
+    });
+    final rows = response['searchResult3']?['song'];
+    if (rows == null) return [];
+    return (rows is List ? rows : [rows])
+        .map((row) => Song.fromJson(row as Map<String, dynamic>))
+        .toList();
+  }
+
   Future<SearchResult> search(
     String query, {
     int artistCount = 20,

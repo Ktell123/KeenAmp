@@ -4,6 +4,14 @@ KeenAmp is a Windows-focused fork of [Musly](https://github.com/dddevid/Musly) b
 
 The Windows player loads the selected track first and keeps the rest of the queue in the app. Gapless playback is off by default. This may introduce a short pause between tracks. Enable it under Settings → Playback to use the original playlist loader. If a stream fails, the selection stays in place so you can press Play to retry.
 
+## Windows library
+
+Sign in to Navidrome to open the compact desktop player. The first scan loads track metadata in pages. A per-account local cache lets you start browsing during later refreshes. Search combines words across title, artist, album, genre, year and format. Click column headers to sort, double-click to play or right-click for more actions. The dashboard button switches to the original interface.
+
+Press J or Ctrl+F to search, arrows to select, Enter to play, Q to enqueue, Space to pause or resume, and Z or B for previous or next. Escape clears the search. Click the current title to locate it.
+
+**Top 10s** optionally reads a local file named `video20.json.gz` beside the executable. Supply a gzip-compressed UTF-8 JSON array of weeks in date order within each country. Each week contains a country code, ISO date, identifier and ten rows in ascending rank order. Each row contains rank, artist, title and an optional YouTube video ID (use an empty string for no ID). Chart data is separate from this repository. Countdown playback uses matching library tracks only. Clicking a video button opens the supplied YouTube link or sends an artist and title search to YouTube in the default browser.
+
 ## Build and check
 
 Use Flutter 3.47.7, Visual Studio with Desktop development with C++ and a Windows environment that supports plugin symlinks.

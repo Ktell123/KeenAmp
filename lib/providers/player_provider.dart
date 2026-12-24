@@ -1604,7 +1604,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
     int? startIndex,
     Duration? initialPosition,
   }) async {
-    if (_currentSong?.id == song.id && !_isPlayingRadio) {
+    if (_currentSong?.id == song.id && !_isPlayingRadio &&
+        !(Platform.isWindows && playlist != null &&
+            (!identical(playlist, _queue) || startIndex != _currentIndex))) {
       if (initialPosition != null && initialPosition > Duration.zero) {
         await seek(initialPosition);
       }
@@ -2595,6 +2597,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
         debugPrint('Error adding to concatenating source: $e');
       }
     }
+    _saveQueueState();
     notifyListeners();
   }
 
@@ -2611,6 +2614,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
         }
       }
     }
+    _saveQueueState();
     notifyListeners();
   }
 

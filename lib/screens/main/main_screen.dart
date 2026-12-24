@@ -1,4 +1,6 @@
 import 'dart:ui';
+import 'dart:io';
+import 'keen_desk.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
@@ -74,6 +76,7 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
+  bool _full = false;
   int _currentIndex = 0;
   int _searchTapCount = 0;
   DateTime _lastSearchTap = DateTime.fromMillisecondsSinceEpoch(0);
@@ -215,6 +218,35 @@ class _MainScreenState extends State<MainScreen> {
       return TvMainScreen(isOfflineMode: widget.isOfflineMode);
     }
 
+    final config = authProvider.config;
+    if (Platform.isWindows && !widget.isOfflineMode &&
+        config != null && config.serverType?.toLowerCase() == 'navidrome') {
+      if (!_full) {
+        return KeenDesk(
+          key: ValueKey((config.normalizedUrl, config.username)),
+          config: config,
+          classic: () => setState(() => _full = true),
+        );
+      }
+      return Column(children: [
+        Material(
+          color: const Color(0xff191f29),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => setState(() => _full = false),
+              icon: const Icon(Icons.graphic_eq),
+              label: const Text('Back to KeenAmp'),
+            ),
+          ),
+        ),
+        Expanded(child: _standard(context, isLocalMode)),
+      ]);
+    }
+    return _standard(context, isLocalMode);
+  }
+
+  Widget _standard(BuildContext context, bool isLocalMode) {
     final uiSettings = PlayerUiSettingsService();
     return ValueListenableBuilder<String>(
       valueListenable: uiSettings.layoutModeNotifier,
