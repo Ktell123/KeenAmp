@@ -44,4 +44,20 @@ void main() {
     playback.ready();
     expect(playback.acceptEnd(end, end), isTrue);
   });
+
+  test('a Windows ready event beyond the FLAC duration advances once', () {
+    bool observe(int ms, {bool enabled = true}) => playback.observe(
+          duration: const Duration(seconds: 229),
+          position: Duration(milliseconds: ms),
+          completed: false,
+          allowOverrun: enabled,
+        );
+    expect(observe(230328), isFalse); // No preceding ready event.
+    expect(observe(0), isFalse);
+    expect(observe(227700), isFalse);
+    expect(observe(230328, enabled: false), isFalse); // Paused or gapless.
+    expect(observe(230328), isTrue);
+    expect(observe(230328), isFalse);
+    expect(playback.acceptEnd(end, end), isFalse);
+  });
 }

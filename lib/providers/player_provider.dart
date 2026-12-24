@@ -261,10 +261,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implemen
         if (_isRenderingRemotely || _isPlayingRadio || _currentSong == null) {
           return;
         }
-        if (event.processingState == ProcessingState.ready) {
-          _windowsPlayback.ready();
-        } else if (event.processingState == ProcessingState.completed &&
-            _windowsPlayback.acceptEnd(event.duration, event.updatePosition)) {
+        final ready = event.processingState == ProcessingState.ready;
+        final completed = event.processingState == ProcessingState.completed;
+        if (!ready && !completed) return;
+        if (_windowsPlayback.observe(
+          duration: event.duration,
+          position: event.updatePosition,
+          completed: completed,
+          allowOverrun: _concatenatingSource == null &&
+              !_isManuallyPaused &&
+              !_stopRequested,
+        )) {
           _onSongComplete().catchError(
               (e) => debugPrint('[Player] Windows completion error: $e'));
         }
